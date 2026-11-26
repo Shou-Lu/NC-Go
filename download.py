@@ -17,6 +17,7 @@ from astrbot.api import logger
 from .utils import (
     IS_WINDOWS,
     IS_LINUX,
+    INSTALL_MODE_SOURCE,
     NAPCAT_RELEASE_BASE,
     NAPCAT_PINNED_VERSION,
     NAPCAT_PINNED_RELEASE_TAG,
@@ -736,7 +737,7 @@ exec xvfb-run -a -s "-screen 0 1280x800x24" qq --no-sandbox --disable-gpu --disa
             )
             self.log_lines.append("[qq-install] 手动下载地址（浏览器打开，任选其一）：")
             self.log_lines.append(
-                "[qq-install]   https://github.com/Shou-Lu/NC-Go/releases"
+                "[qq-install]   https://github.com/shou-lu/NC-Go/releases"
             )
             self.log_lines.append(
                 "[qq-install]   https://github.com/Rodert/qq-versions/releases"
@@ -922,24 +923,47 @@ exec xvfb-run -a -s "-screen 0 1280x800x24" qq --no-sandbox --disable-gpu --disa
             self.download_state["message"] = "无法清理旧的 napcat 目录"
             return False
 
-        # 3) 下载 + SHA256 校验 + 解压 NapCat.Shell.zip
-        self.log_lines.append(
-            "[install] 开始下载 NapCat.Shell.zip（固定 4.18.5 稳定版，含 SHA256 校验）..."
-        )
-        try:
-            ok_zip = await self.download_napcat(version=version)
-        except Exception as e:
-            self.log_lines.append(f"[install] ✔NapCat 下载异常: {e}")
-            self.download_state["phase"] = "failed"
-            self.download_state["downloading"] = False
-            self.download_state["message"] = f"NapCat 下载失败: {e}"
-            return False
-        if not ok_zip:
-            self.log_lines.append("[install] ✔NapCat.Shell.zip 下载/校验失败")
-            self.download_state["phase"] = "failed"
-            self.download_state["downloading"] = False
-            self.download_state["message"] = "NapCat 下载或 SHA256 校验失败"
-            return False
+        # 3) 按安装方式获取 NapCat 程序文件
+        #    - prebuilt（默认）：下载固定 NapCat.Shell.zip + SHA256 校验 + 解压
+        #    - source（可选）：下载固定源码包，本机用 Node + pnpm 自编译
+        if self._install_mode() == INSTALL_MODE_SOURCE:
+            self.log_lines.append(
+                "[install] 安装方式：本地源码自编译（固定源码包，含 SHA256 校验）..."
+            )
+            try:
+                ok_zip = await self.build_napcat_from_source(pw)
+            except Exception as e:
+                self.log_lines.append(f"[install] ✔NapCat 源码自编译异常: {e}")
+                self.download_state["phase"] = "failed"
+                self.download_state["downloading"] = False
+                self.download_state["message"] = f"源码自编译失败: {e}"
+                return False
+            if not ok_zip:
+                self.log_lines.append("[install] ✔NapCat 源码自编译失败")
+                self.download_state["phase"] = "failed"
+                self.download_state["downloading"] = False
+                self.download_state["message"] = (
+                    self.download_state.get("message") or "源码自编译失败"
+                )
+                return False
+        else:
+            self.log_lines.append(
+                "[install] 开始下载 NapCat.Shell.zip（固定 4.18.5 稳定版，含 SHA256 校验）..."
+            )
+            try:
+                ok_zip = await self.download_napcat(version=version)
+            except Exception as e:
+                self.log_lines.append(f"[install] ✔NapCat 下载异常: {e}")
+                self.download_state["phase"] = "failed"
+                self.download_state["downloading"] = False
+                self.download_state["message"] = f"NapCat 下载失败: {e}"
+                return False
+            if not ok_zip:
+                self.log_lines.append("[install] ✔NapCat.Shell.zip 下载/校验失败")
+                self.download_state["phase"] = "failed"
+                self.download_state["downloading"] = False
+                self.download_state["message"] = "NapCat 下载或 SHA256 校验失败"
+                return False
 
         # 4) 写入 QQ 注入入口：官方方案是 resources/app/loadNapCat.js +
         #    package.json main 指向它，不再使用 LD_PRELOAD/.so

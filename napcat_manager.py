@@ -36,10 +36,11 @@ from .utils import (
     LINUX_RUNTIME_DEPS,
 )
 from .download import DownloadMixin
+from .source_build import SourceBuildMixin
 from . import linux_tools
 
 
-class NapCatManager(DownloadMixin):
+class NapCatManager(DownloadMixin, SourceBuildMixin):
     def __init__(self, plugin, deploy_mode: str = "auto"):
         self.plugin = plugin
         self.context = plugin.context

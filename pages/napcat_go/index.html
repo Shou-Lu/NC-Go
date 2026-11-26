@@ -292,6 +292,28 @@
                 </div>
             </div>
 
+            <div class="form-section">
+                <div class="form-section-title">安装方式</div>
+                <div class="form-group">
+                    <label>程序文件获取方式</label>
+                    <select id="dl-install-mode" class="ver-select">
+                        <option value="prebuilt">预编译包（推荐，下载固定压缩包）</option>
+                        <option value="source">本地源码自编译（高级，本机编译）</option>
+                    </select>
+                    <div class="form-hint">
+                        预编译包与本仓库 Release 的固定 <code>NapCat.Shell.zip</code> 一致，带 SHA256 校验，安装最快。源码自编译会下载固定源码包，在本机用 Node + pnpm 编译，耗时更长、占用更多磁盘，但完全不依赖预编译产物。
+                    </div>
+                </div>
+                <div class="form-group" id="dl-build-box" style="display:none;">
+                    <label>npm 源（自编译使用）</label>
+                    <input type="text" id="dl-build-registry" placeholder="https://registry.npmmirror.com" autocomplete="off" spellcheck="false">
+                    <div class="form-hint" id="dl-build-env-note">正在检测构建环境...</div>
+                    <div class="form-actions" style="justify-content:flex-start;">
+                        <button class="btn btn-sm" id="btn-dl-check-env" type="button">重新检测环境</button>
+                    </div>
+                </div>
+            </div>
+
             <div class="form-actions">
                 <button class="btn" id="btn-dl-close" type="button">关闭</button>
                 <button class="btn btn-danger" id="btn-dl-uninstall" type="button">卸载</button>

@@ -50,12 +50,15 @@ from .utils import (
     DEFAULT_NAPCAT_VERSION,
     DEFAULT_DOWNLOAD_MIRROR,
     LEGACY_DOWNLOAD_MIRROR,
+    INSTALL_MODE_SOURCE,
+    normalize_install_mode,
+    normalize_build_registry,
 )
 from .napcat_manager import NapCatManager
 from .config_syncer import ConfigSyncer
 from . import linux_tools
 
-PLUGIN_CODE_VERSION = "2026-11-14-v761"
+PLUGIN_CODE_VERSION = "2026-11-15-v770"
 
 
 class NapCatGoPlugin(Star):
@@ -143,6 +146,12 @@ class NapCatGoPlugin(Star):
             self.api_download_options,
             ["POST"],
             "Save download options",
+        )
+        _reg(
+            f"/{PLUGIN_NAME}/build/env",
+            self.api_build_env,
+            ["GET"],
+            "Check source build environment",
         )
         _reg(
             f"/{PLUGIN_NAME}/deps/status",
@@ -409,7 +418,23 @@ class NapCatGoPlugin(Star):
         data["sudo_password_saved"] = bool(self._saved_sudo_password())
         data["download_mirrors"] = list(NAPCAT_MIRROR_CANDIDATES)
         data["plugin_version"] = PLUGIN_VERSION
+        data["install_mode"] = self.manager._install_mode()
+        data["build_env"] = self.manager.build_env_report()
         return json_response(data)
+
+    async def api_build_env(self):
+        """返回本地自编译环境检测结果（refresh=1 时强制重新探测）。"""
+        try:
+            refresh = str(request.query.get("refresh", "") or "").strip() in (
+                "1",
+                "true",
+                "yes",
+            )
+            return json_response(
+                {"ok": True, "env": self.manager.build_env_report(refresh=refresh)}
+            )
+        except Exception as e:
+            return error_response(f"Build env check failed: {e}")
 
     async def api_save_config(self):
         payload = await request.json(default={})
@@ -476,6 +501,18 @@ class NapCatGoPlugin(Star):
                     )
                     or DEFAULT_NAPCAT_VERSION
                 ).strip(),
+                "napcat_install_mode": normalize_install_mode(
+                    payload.get(
+                        "napcat_install_mode",
+                        self.config.get("napcat_install_mode"),
+                    )
+                ),
+                "napcat_build_registry": normalize_build_registry(
+                    payload.get(
+                        "napcat_build_registry",
+                        self.config.get("napcat_build_registry"),
+                    )
+                ),
             }
         )
         try:
@@ -623,7 +660,10 @@ class NapCatGoPlugin(Star):
                 return error_response(f"Docker install failed: {e}")
         if IS_WINDOWS:
             try:
-                ok = await self.manager.download_napcat(version=version)
+                if self.manager._install_mode() == INSTALL_MODE_SOURCE:
+                    ok = await self.manager.build_napcat_from_source(pw)
+                else:
+                    ok = await self.manager.download_napcat(version=version)
             except Exception as e:
                 return error_response(f"Download failed: {e}")
         else:
@@ -736,6 +776,14 @@ class NapCatGoPlugin(Star):
             self.config["napcat_download_mirror"] = str(
                 payload.get("napcat_download_mirror") or ""
             ).strip()
+        if "napcat_install_mode" in payload:
+            self.config["napcat_install_mode"] = normalize_install_mode(
+                payload.get("napcat_install_mode")
+            )
+        if "napcat_build_registry" in payload:
+            self.config["napcat_build_registry"] = normalize_build_registry(
+                payload.get("napcat_build_registry")
+            )
         # 单一稳定版本供应：版本固定为 4.18.5，忽略前端传入的版本值
         self.config["napcat_version"] = DEFAULT_NAPCAT_VERSION
         self._save_config(self.config)
@@ -744,6 +792,10 @@ class NapCatGoPlugin(Star):
                 "ok": True,
                 "napcat_download_mirror": self.config.get("napcat_download_mirror", ""),
                 "napcat_version": DEFAULT_NAPCAT_VERSION,
+                "napcat_install_mode": self.manager._install_mode(),
+                "napcat_build_registry": normalize_build_registry(
+                    self.config.get("napcat_build_registry")
+                ),
             }
         )
 
@@ -891,6 +943,14 @@ class NapCatGoPlugin(Star):
 
         # 单一稳定版本供应：旧配置里的 latest/其他版本统一改回固定版本
         final["napcat_version"] = DEFAULT_NAPCAT_VERSION
+
+        # 安装方式与自编译 npm 源
+        final["napcat_install_mode"] = normalize_install_mode(
+            final.get("napcat_install_mode")
+        )
+        final["napcat_build_registry"] = normalize_build_registry(
+            final.get("napcat_build_registry")
+        )
 
         # 旧的默认镜像已失效，沿用旧默认值的配置自动切到新默认镜像
         if (

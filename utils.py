@@ -18,19 +18,58 @@ from typing import Optional, Dict, Any, Set, List, Tuple
 from astrbot.api import logger
 
 PLUGIN_NAME = "pulid_napcat_go_to_astrbot"
-PLUGIN_VERSION = "7.6.1"
-CONFIG_VERSION = 5
+PLUGIN_VERSION = "7.7.1"
+CONFIG_VERSION = 6
 
 # NapCat 单一稳定版本供应：不跟随上游 latest。
 # 上游新版会频繁触发 QQ 登录失效（被踢下线），因此只供应经长期验证的 4.18.5。
 NAPCAT_PINNED_VERSION = "4.18.5"
 NAPCAT_PINNED_RELEASE_TAG = f"napcat-v{NAPCAT_PINNED_VERSION}"
-NAPCAT_RELEASE_REPO = "Shou-Lu/NC-Go"
+NAPCAT_RELEASE_REPO = "shou-lu/NC-Go"
 NAPCAT_RELEASE_BASE = f"https://github.com/{NAPCAT_RELEASE_REPO}/releases/download"
 # 本仓库 release 资产 NapCat.Shell.zip 的 SHA256（发布时写入），用于完整性校验。
 NAPCAT_PINNED_SHA256 = (
     "93fc7207e4efe94bd642bae71c1d540b9c0b676fff8b3df99643b182b0d2a62b"
 )
+# 可选安装方式：prebuilt=下载本仓库固定预编译包（默认，推荐）；source=下载固定源码在本机自编译
+INSTALL_MODE_PREBUILT = "prebuilt"
+INSTALL_MODE_SOURCE = "source"
+INSTALL_MODES = (INSTALL_MODE_PREBUILT, INSTALL_MODE_SOURCE)
+DEFAULT_INSTALL_MODE = INSTALL_MODE_PREBUILT
+
+# 源码包同样由本仓库 Release 固定托管，带固定 SHA256
+NAPCAT_SOURCE_ASSET = "NapCat.Source.zip"
+NAPCAT_SOURCE_SHA256 = (
+    "4dc762dd2a221385e25cb2a749f1c4602989cbcc9ef762fd26ecfbccce7e85c5"
+)
+
+# 本地自编译用的 npm 源（默认国内可用）与 Node / pnpm 版本
+DEFAULT_BUILD_REGISTRY = "https://registry.npmmirror.com"
+# corepack 默认会解析 pnpm 的 latest，新版 pnpm 与旧 corepack 的 shim 不兼容，
+# 因此固定使用本地验证过的 pnpm 版本
+NAPCAT_BUILD_PNPM_VERSION = "9.15.4"
+NAPCAT_BUILD_NODE_MAJOR_MIN = 20
+NAPCAT_BUILD_NODE_VERSION = "v20.19.0"
+# 系统无可用 Node 时，从这些镜像下载固定版本 Node（带固定 SHA256）
+NAPCAT_BUILD_NODE_MIRRORS = (
+    "https://cdn.npmmirror.com/binaries/node",
+    "https://nodejs.org/dist",
+)
+NAPCAT_BUILD_NODE_ASSETS = {
+    ("linux", "x64"): (
+        "node-v20.19.0-linux-x64.tar.xz",
+        "b4e336584d62abefad31baecff7af167268be9bb7dd11f1297112e6eed3ca0d5",
+    ),
+    ("linux", "arm64"): (
+        "node-v20.19.0-linux-arm64.tar.xz",
+        "dbe339e55eb393955a213e6b872066880bb9feceaa494f4d44c7aac205ec2ab9",
+    ),
+    ("windows", "x64"): (
+        "node-v20.19.0-win-x64.zip",
+        "be72284c7bc62de07d5a9fd0ae196879842c085f11f7f2b60bf8864c0c9d6a4f",
+    ),
+}
+
 DEFAULT_NAPCAT_VERSION = NAPCAT_PINNED_VERSION
 # 旧默认镜像 gh.zwy.one 已不可用，默认改为实测可用的加速镜像
 LEGACY_DOWNLOAD_MIRROR = "https://gh.zwy.one/"
@@ -123,7 +162,7 @@ NAPCAT_SUPPORTED_QQ_MAX = 999999
 RECOMMENDED_LINUXQQ_VERSION = "3.2.34"
 
 LINUXQQ_DEB_URLS = [
-    "https://github.com/Shou-Lu/NC-Go/releases/download/data-v0.0.0/QQ_3.2.34_Linux_amd64.deb",
+    "https://github.com/shou-lu/NC-Go/releases/download/data-v0.0.0/QQ_3.2.34_Linux_amd64.deb",
 ]
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -147,6 +186,8 @@ DEFAULT_CONFIG = {
     "napcat_port": 6099,
     "napcat_version": DEFAULT_NAPCAT_VERSION,
     "napcat_download_mirror": DEFAULT_DOWNLOAD_MIRROR,
+    "napcat_install_mode": DEFAULT_INSTALL_MODE,
+    "napcat_build_registry": DEFAULT_BUILD_REGISTRY,
     "napcat_config_dir": "",
     "astrbot_config_path": "",
     "qq_number": "",
@@ -191,6 +232,121 @@ def build_remnant_pattern(*install_dirs: Optional[str]) -> str:
 
 def compile_remnant_re(*install_dirs: Optional[str]) -> "re.Pattern[str]":
     return re.compile(build_remnant_pattern(*install_dirs))
+
+
+def normalize_install_mode(value: Optional[str]) -> str:
+    """归一化安装方式，非法值回落到预编译包。"""
+    mode = (value or "").strip().lower()
+    return mode if mode in INSTALL_MODES else DEFAULT_INSTALL_MODE
+
+
+def normalize_build_registry(value: Optional[str]) -> str:
+    """归一化 npm 源，空值时用默认源。"""
+    reg = (value or "").strip()
+    return reg if reg.startswith(("http://", "https://")) else DEFAULT_BUILD_REGISTRY
+
+
+def _probe_cmd(args: List[str], timeout: int = 20) -> Tuple[bool, str]:
+    """执行命令并返回 (ok, 首行输出)。用于探测 node / pnpm 版本。"""
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0,
+        )
+    except Exception:
+        return False, ""
+    out = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+    if not out:
+        out = (proc.stderr or b"").decode("utf-8", "ignore").strip()
+    first = out.splitlines()[0].strip() if out else ""
+    return proc.returncode == 0, first
+
+
+def node_asset_for_platform(
+    system: Optional[str] = None, machine: Optional[str] = None
+) -> Optional[Dict[str, str]]:
+    """返回当前平台对应的固定版本 Node 下载信息，不支持的平台返回 None。"""
+    sysname = (system or platform.system()).strip().lower()
+    mach = (machine or platform.machine()).strip().lower()
+    if mach in ("x86_64", "amd64", "x64"):
+        arch = "x64"
+    elif mach in ("aarch64", "arm64"):
+        arch = "arm64"
+    else:
+        return None
+    entry = NAPCAT_BUILD_NODE_ASSETS.get((sysname, arch))
+    if not entry:
+        return None
+    filename, sha256 = entry
+    kind = "zip" if filename.endswith(".zip") else "tarxz"
+    return {
+        "file": filename,
+        "sha256": sha256,
+        "kind": kind,
+        "version": NAPCAT_BUILD_NODE_VERSION,
+        "urls": [
+            f"{mirror}/{NAPCAT_BUILD_NODE_VERSION}/{filename}"
+            for mirror in NAPCAT_BUILD_NODE_MIRRORS
+        ],
+    }
+
+
+def detect_node_toolchain() -> Dict[str, Any]:
+    """检测本机 Node / pnpm 工具链，供本地自编译使用。
+
+    system_ok=True 表示可直接用系统工具链编译；否则若 bundled 不为 None，
+    插件会自动下载固定版本 Node 到插件数据目录再编译。
+    """
+    info: Dict[str, Any] = {
+        "node": "",
+        "node_version": "",
+        "node_major": 0,
+        "pnpm": "",
+        "pnpm_version": "",
+        "corepack": "",
+        "system_ok": False,
+        "bundled": None,
+        "platform": f"{platform.system()} {platform.machine()}",
+        "node_min_major": NAPCAT_BUILD_NODE_MAJOR_MIN,
+        "reason": "",
+    }
+
+    node = shutil.which("node") or ""
+    info["node"] = node
+    if node:
+        ok, ver = _probe_cmd([node, "-v"])
+        if ok:
+            info["node_version"] = ver.lstrip("v")
+            m = re.match(r"(\d+)", ver.lstrip("v"))
+            info["node_major"] = int(m.group(1)) if m else 0
+
+    pnpm = shutil.which("pnpm") or ""
+    info["pnpm"] = pnpm
+    if pnpm:
+        ok, ver = _probe_cmd([pnpm, "-v"])
+        info["pnpm_version"] = ver if ok else ""
+
+    corepack = shutil.which("corepack") or ""
+    info["corepack"] = corepack
+    info["bundled"] = node_asset_for_platform()
+
+    node_ready = bool(node) and info["node_major"] >= NAPCAT_BUILD_NODE_MAJOR_MIN
+    pnpm_ready = bool(pnpm) or bool(corepack)
+
+    if node_ready and pnpm_ready:
+        info["system_ok"] = True
+    elif not node:
+        info["reason"] = "未检测到 Node.js"
+    elif info["node_major"] < NAPCAT_BUILD_NODE_MAJOR_MIN:
+        info["reason"] = (
+            f"Node.js 版本过低（{info['node_version']}，需要 >= {NAPCAT_BUILD_NODE_MAJOR_MIN}）"
+        )
+    else:
+        info["reason"] = "未检测到 pnpm / corepack"
+    return info
 
 
 def resolve_webui_token(existing: Optional[str] = None) -> str:

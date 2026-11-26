@@ -20,6 +20,8 @@
         status: null,
         releases: [],
         mirrors: [],
+        installMode: "prebuilt",
+        buildEnv: null,
         logOffset: 0,
         paused: false,
         busy: new Set(),
@@ -943,8 +945,67 @@
         S.releases = (releases && releases.releases) || [];
         const mirrorInput = $("dl-mirror-input");
         if (mirrorInput) mirrorInput.value = (cfg && cfg.napcat_download_mirror) || "";
+        const modeSelect = $("dl-install-mode");
+        if (modeSelect) modeSelect.value = (cfg && cfg.napcat_install_mode) || "prebuilt";
+        const registryInput = $("dl-build-registry");
+        if (registryInput) {
+            registryInput.value = (cfg && cfg.napcat_build_registry) || "https://registry.npmmirror.com";
+        }
         populateVersions((cfg && cfg.napcat_version) || "4.18.5");
         renderMirrorMenu();
+        applyInstallMode();
+        if (S.installMode === "source") await refreshBuildEnv();
+    }
+
+    function applyInstallMode() {
+        S.installMode = (($("dl-install-mode") || {}).value || "prebuilt");
+        const box = $("dl-build-box");
+        if (box) box.style.display = S.installMode === "source" ? "" : "none";
+    }
+
+    function renderBuildEnv(env) {
+        const note = $("dl-build-env-note");
+        if (!note) return;
+        if (!env) { note.textContent = "构建环境检测失败，可点击「重新检测环境」重试。"; return; }
+        const parts = [];
+        const nodeText = env.node_version ? `Node ${env.node_version}` : "Node 未检测到";
+        parts.push(nodeText);
+        parts.push(env.pnpm_version ? `pnpm ${env.pnpm_version}` : (env.corepack ? "pnpm 待 corepack 准备" : "pnpm 未检测到"));
+        if (env.platform) parts.push(env.platform);
+        if (typeof env.disk_free_mb === "number" && env.disk_free_mb >= 0) {
+            parts.push(`磁盘剩余 ${env.disk_free_mb} MB`);
+        }
+        let text = `环境：${parts.join(" · ")}`;
+        if (env.system_ok) {
+            text += "；可直接使用本机工具链编译。";
+        } else if (env.bundled) {
+            text += `；${env.reason || "缺少工具链"}，将自动下载内置 Node（约 25 MB）后编译。`;
+        } else {
+            text += `；${env.reason || "缺少工具链"}，且当前平台无内置 Node，请先安装 Node.js >= ${env.node_min_major || 20}。`;
+        }
+        text += S.installMode === "source"
+            ? " 自编译会下载约 50 MB 源码包并安装依赖，耗时较长。"
+            : "";
+        note.textContent = text;
+    }
+
+    async function refreshBuildEnv(force) {
+        const note = $("dl-build-env-note");
+        if (note) note.textContent = "正在检测构建环境...";
+        try {
+            const data = await apiGet("build/env", force ? { refresh: 1 } : undefined);
+            S.buildEnv = (data && data.env) || null;
+        } catch (error) {
+            S.buildEnv = null;
+        }
+        renderBuildEnv(S.buildEnv);
+        return S.buildEnv;
+    }
+
+    async function saveInstallMode(mode) {
+        await saveDownloadOptions({ napcat_install_mode: mode || "prebuilt" }, false);
+        applyInstallMode();
+        if (S.installMode === "source") await refreshBuildEnv(true);
     }
 
     function closeDownload() {
@@ -1030,14 +1091,18 @@
             return;
         }
         const version = ($("dl-version") || {}).value || "4.18.5";
+        const mode = (($("dl-install-mode") || {}).value) || S.installMode || "prebuilt";
         const installed = !(S.status && S.status.napcat_installed === false);
         const message = installed
             ? `安装 NapCat 版本「${version}」？旧程序文件会被替换，config 配置会保留。`
             : `将下载并安装 NapCat 版本「${version}」。继续？`;
+        const modeNote = mode === "source"
+            ? "\n\n安装方式：本地源码自编译。会下载固定源码包（约 50 MB），在本机用 Node + pnpm 编译并安装依赖，耗时较长、占用磁盘较多。"
+            : "";
         const riskNote = (S.status && S.status.is_linux && S.status.qq_version_compatible === false)
             ? "\n\n注意：当前 LinuxQQ 版本不在 NapCat 兼容范围内，安装过程可能自动卸载并重装 QQ，存在数据丢失风险。"
             : "";
-        if (!(await confirmDialog(message + riskNote, installed ? "安装" : "开始安装"))) return;
+        if (!(await confirmDialog(message + modeNote + riskNote, installed ? "安装" : "开始安装"))) return;
         const button = $("btn-dl-install");
         if (button) { button.disabled = true; button.textContent = "安装中..."; }
         try {
@@ -1337,6 +1402,23 @@
         bind("btn-dl-close", closeDownload);
         bind("btn-dl-install", doInstall);
         bind("btn-dl-uninstall", doUninstall);
+        bind("btn-dl-check-env", () => refreshBuildEnv(true));
+        const installModeSelect = $("dl-install-mode");
+        if (installModeSelect) {
+            installModeSelect.addEventListener("change", (event) => {
+                saveInstallMode(event.target.value);
+            });
+        }
+        const buildRegistryInput = $("dl-build-registry");
+        if (buildRegistryInput) {
+            buildRegistryInput.addEventListener("change", () => {
+                saveDownloadOptions(
+                    { napcat_build_registry: (buildRegistryInput.value || "").trim() },
+                    false
+                );
+                if (S.installMode === "source") refreshBuildEnv(true);
+            });
+        }
         bind("btn-close-webui", () => { const modal = $("webui-modal"); if (modal) modal.classList.remove("visible"); });
         bind("btn-copy-webui-url", () => { const field = $("webui-url-field"); if (field) copyText(field.value || ""); });
         bind("btn-copy-webui-token", () => { const field = $("webui-token-field"); if (field) copyText(field.value || ""); });

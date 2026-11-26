@@ -38,8 +38,20 @@
     "napcat_download_mirror": {
         "type": "string",
         "description": "GitHub 下载镜像（可选）",
-        "default": "https://gh.zwy.one/",
-        "hint": "加速下载 NapCat.Shell.zip 的镜像前缀，失败时会自动切换其他镜像。仅 Windows 模式使用。"
+        "default": "https://githubproxy.cc/",
+        "hint": "加速下载固定 NapCat 压缩包（预编译包 / 源码包 / LinuxQQ deb）的镜像前缀，失败时会自动切换其他镜像。建议在插件页面「下载与安装」弹窗里选择，内置了实测可用列表。"
+    },
+    "napcat_install_mode": {
+        "type": "string",
+        "description": "安装方式：prebuilt / source",
+        "default": "prebuilt",
+        "hint": "prebuilt=下载本仓库固定 NapCat.Shell.zip（推荐，带 SHA256 校验，最快）；source=下载固定源码包在本机用 Node + pnpm 自编译（高级，耗时更长、占用磁盘更多，需 Node.js >= 20；插件会在缺失时自动下载固定版本 Node）。"
+    },
+    "napcat_build_registry": {
+        "type": "string",
+        "description": "本地自编译使用的 npm 源",
+        "default": "https://registry.npmmirror.com",
+        "hint": "仅 source 模式使用。默认国内镜像 registry.npmmirror.com；若你的网络访问 npm 官方源更快，可改为 https://registry.npmjs.org。"
     },
     "deploy_mode": {
         "type": "string",

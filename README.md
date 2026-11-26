@@ -21,6 +21,7 @@
 2. Python 环境（AstrBot 自带），依赖见 `requirements.txt`
 3. 已经在 AstrBot 中创建好 aiocqhttp 机器人
 4. Linux 模式使用的 `QQ_3.2.34_Linux_amd64.deb` 与 `NapCat.Shell.zip`（NapCat 4.18.5）均来自本插件 GitHub Release 的固定版本备份，原始来源为官方安装包，仅用于保证兼容版本可复现下载
+5. 可选的「本地源码自编译」安装方式需要 Node.js >= 20 与 pnpm；缺失时插件会自动下载固定版本 Node 到插件数据目录（无需 sudo），也可以自行安装
 
 ## 安装插件
 
@@ -41,6 +42,21 @@
    - 将反向 WS 地址写入 NapCat 的 `onebot11_*.json`
    - 重启 NapCat 使配置生效
 5. 下载源均使用官方或镜像站点，并会做 SHA256 / ZIP 完整性校验
+
+## 安装方式
+
+下载弹窗里可以选择两种安装方式，默认是预编译包：
+
+- **预编译包（推荐）**：下载本仓库 Release 里固定的 `NapCat.Shell.zip` 并校验 SHA256，安装最快。
+- **本地源码自编译（高级）**：下载本仓库 Release 里固定的源码包 `NapCat.Source.zip`（同样校验 SHA256），在本机用 Node + pnpm 编译 `webui` / `shell` / 内置插件，再安装生产依赖。适合想完全用源码构建、或预编译包在特殊环境不可用的场景。
+
+自编译的资源需求与行为：
+
+1. 需要 Node.js >= 20；系统没有或版本过低时，插件会下载固定版本 Node（v20.19.0，按平台校验 SHA256）到插件数据目录，并用 corepack 准备 pnpm，全程不需要 sudo
+2. npm 源默认使用 `registry.npmmirror.com`，可在弹窗里改成其他源
+3. 需要约 1 GB 以上可用磁盘，首次编译耗时较长（下载源码包与 npm 依赖）
+4. 构建目录在插件数据目录的 `build/` 下，保留源码与依赖缓存，便于下次更快重建
+5. 编译失败会在日志里给出原因，并可随时切回预编译包
 
 ## 指令
 
@@ -69,7 +85,7 @@ https://github.com/NapNeko/NapCatQQ/releases
 
 ## 致谢
 
-- 界面布局与交互参考同作者的 [Snowluma Go](https://github.com/Shou-Lu/Snowluma-Go) 插件，样式表复用自该项目
+- 界面布局与交互参考同作者的 [Snowluma Go](https://github.com/shou-lu/Snowluma-Go) 插件，样式表复用自该项目
 - NapCat 项目：https://github.com/NapNeko/NapCatQQ
 
 ## 许可
